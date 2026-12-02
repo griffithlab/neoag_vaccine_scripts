@@ -164,7 +164,8 @@ def get_values(qc, normal_dna, tumor_dna, tumor_rna, unalgined_normal_dna, unalg
 # ---- PERCENT TO FRACTION ---------------------------------------------------
 # The FDA tables report PERCENT_DUPLICATION and PCT_PF_READS_ALIGNED as
 # percentages (e.g. 54.13), while the other PCT_ metrics are fractions (0.541).
-# Convert to a fraction so every value in the report uses the same units.
+# Convert to a fraction so PASS/FAIL is evaluated in the same units as the other metrics.
+# (main() converts all percent-type metrics back to percentages for the report.)
 def percent_to_fraction(value, criteria):
     # A missing metric (NaN) is passed through and will be marked FAIL
     if pd.notna(value) and not 0 <= value <= 100:
@@ -403,7 +404,18 @@ def main():
 
     qc = get_values(qc, normal_dna, tumor_dna, tumor_rna, unalgined_normal_dna, unalgined_tumor_dna, unalgined_tumor_rna, somalier, contamination_normal, contamination_tumor)
 
+    # Keep the unrounded values; evaluate_thresholds() overwrites Value with rounded numbers
+    raw_values = qc["Value"].copy()
+
     qc = evaluate_thresholds(qc)
+
+    # Show percent-type metrics as percentages (e.g. "99.86%") so they match the Threshold column (e.g. ">95%").
+    # PASS/FAIL above is evaluated on fractions; this only changes how the value is displayed.
+    # PERCENT_DUPLICATION and PCT_PF_READS_ALIGNED already arrive as percentages; the rest are fractions.
+    pct_rows = qc["Threshold for pass/failure"].str.strip().str.endswith("%")
+    already_pct = qc["Criteria"].isin(["PERCENT_DUPLICATION", "PCT_PF_READS_ALIGNED"])
+    pct_values = raw_values.where(already_pct, raw_values * 100)
+    qc.loc[pct_rows, "Value"] = pct_values[pct_rows].map(lambda v: f"{v:.2f}%" if pd.notna(v) else v)
 
     qc = qc.sort_values('Criteria', ignore_index=True)
     
