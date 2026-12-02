@@ -17,7 +17,7 @@ set -u
 
 usage() {
     sed -n '2,14p' "$0" | sed 's/^# \{0,1\}//'
-    exit 1
+    exit "${1:-1}"
 }
 
 WB=""
@@ -31,6 +31,7 @@ while getopts "w:y:f:o:h" opt; do
         y) YAML="$OPTARG" ;;
         f) FIN="$OPTARG" ;;
         o) OUT="$OPTARG" ;;
+        h) usage 0 ;;
         *) usage ;;
     esac
 done
