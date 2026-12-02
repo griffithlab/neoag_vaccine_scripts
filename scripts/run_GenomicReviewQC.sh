@@ -3,7 +3,7 @@
 #   get_neoantigen_qc.py, get_FDA_thresholds.py, hla_comparison.py
 #
 # Usage (inside the griffithlab/neoang_scripts container):
-#   bash /opt/scripts/run_manual_review.sh -w $WORKING_BASE -y $HOME/yamls/${GCS_CASE_NAME}_immuno_cloud-WDL.yaml
+#   bash /opt/scripts/run_GenomicReviewQC.sh -w $WORKING_BASE -y $HOME/yamls/${GCS_CASE_NAME}_immuno_cloud-WDL.yaml
 #
 # Options:
 #   -w  WORKING_BASE (gcp_immuno folder)                       [required]
