@@ -64,6 +64,8 @@ def evaluate_duplication_rate(rate):
 
 def evaluate_relatedness(relatedness):
     """Evaluates the relatedness."""
+    if pd.isna(relatedness):
+        return "missing"
     if relatedness > 0.975:
         return "excellent"
     elif 0.95 < relatedness <= 0.975:
@@ -94,12 +96,14 @@ def evaluate_rna_alignment(alignment):
         return "sub-optimal"
 
 # ---- TOTAL NUMBER OF UNIQUELY MAPPING READS and DUPLICATION -----------------
-def get_read_pairs(normal_dna, tumor_dna, tumor_rna):
-    """Summarizes total number of uniquely mapping reads and duplication rates."""
-    read_pairs_report_string = ""
-    file_paths = [normal_dna, tumor_dna, tumor_rna]
+def get_read_pairs(fda_tables):
+    """Summarizes total number of uniquely mapping reads and duplication rates.
 
-    for file_path in file_paths:
+    fda_tables: list of (label, file_path) tuples, e.g. ("Normal DNA", ".../normal_dna_aligned_metrics.txt").
+    """
+    read_pairs_report_string = ""
+
+    for label, file_path in fda_tables:
         try:
             with open(file_path, 'r') as file:
                 for line in file:
@@ -108,22 +112,26 @@ def get_read_pairs(normal_dna, tumor_dna, tumor_rna):
                         if len(parts) > 1:
                             number = int(parts[1].strip())
                             evaluation = evaluate_unique_mapped_reads(number)
-                            print(os.path.basename(file_path), "Unique Map Reads:", f'{number:,d}', "(", evaluation, ")")
-                            read_pairs_report_string += os.path.basename(os.path.normpath(file_path)) + " Unique Map Reads: " + f'{number:,d}' + " (" + evaluation + ")\n"
+                            print(label, "unique mapped reads:", f'{number:,d}', "(", evaluation, ")")
+                            read_pairs_report_string += label + " unique mapped reads: " + f'{number:,d}' + " (" + evaluation + ")\n"
         except FileNotFoundError:
             print(f"File {file_path} not found.")
-    
-    for file_path in file_paths:
+
+    # duplication rate is not reported for tumor RNA
+    for label, file_path in fda_tables:
+        if label == "Tumor RNA":
+            continue
         try:
             with open(file_path, 'r') as file:
                 for line in file:
-                   if 'Mapped Read Duplication' in line and os.path.basename(os.path.normpath(file_path)) != 'tumor_rna_aligned_metrics.txt':
+                    if 'Mapped Read Duplication' in line:
                         parts = line.split('\t')
                         if len(parts) > 1:
-                            number = parts[2].strip()
-                            evaluation = evaluate_duplication_rate(float(number.replace(' (%)','')))
-                            print(os.path.basename(file_path), "Mapped Read Duplication Rate:", number, "(", evaluation, ")")
-                            read_pairs_report_string += os.path.basename(file_path) + " Mapped Read Duplication Rate: " + number + " (" + evaluation + ")\n"
+                            rate = float(parts[2].strip().replace(' (%)', ''))
+                            evaluation = evaluate_duplication_rate(rate)
+                            number = f"{rate:.1f}%"
+                            print(label, "mapped read duplication rate:", number, "(", evaluation, ")")
+                            read_pairs_report_string += label + " mapped read duplication rate: " + number + " (" + evaluation + ")\n"
         except FileNotFoundError:
             print(f"File {file_path} not found.")
     return read_pairs_report_string
@@ -176,24 +184,11 @@ def resolve_concordance_path(WB: str, final_result: str, concordance_arg: str | 
     return p_threeway, "missing"
 
 
-def _quality_label(r: float) -> str:
-    if pd.isna(r):
-        return "missing"
-    if r >= 0.99:
-        return "excellent"
-    if r >= 0.95:
-        return "good"
-    if r >= 0.90:
-        return "ok"
-    return "poor"
-
-
 def _fmt_r(r: float) -> str:
+    """Formats a relatedness score (0-1) as a percent with one decimal."""
     if pd.isna(r):
         return "NA"
-    if abs(r - 1.0) < 5e-4:
-        return "1"
-    return f"{r:.3f}"
+    return f"{r * 100:.1f}%"
 
 
 def _normalize_pairs_df(df: pd.DataFrame) -> pd.DataFrame:
@@ -233,19 +228,19 @@ def concordance_report_lines(concordance_tsv: str, sample_names: dict) -> list[s
     if n and t:
         r_tn = _get_relatedness(df, t, n)
         lines.append(
-            f"Tumor DNA/Normal DNA sample relatedness = {_fmt_r(r_tn)} ({_quality_label(r_tn)})"
+            f"Tumor DNA/Normal DNA sample relatedness = {_fmt_r(r_tn)} ({evaluate_relatedness(r_tn)})"
         )
 
     if n and r:
         r_nr = _get_relatedness(df, n, r)
         lines.append(
-            f"Normal DNA/Tumor RNA sample relatedness = {_fmt_r(r_nr)} ({_quality_label(r_nr)})"
+            f"Normal DNA/Tumor RNA sample relatedness = {_fmt_r(r_nr)} ({evaluate_relatedness(r_nr)})"
         )
 
     if t and r:
         r_tr = _get_relatedness(df, t, r)
         lines.append(
-            f"Tumor DNA/Tumor RNA sample relatedness = {_fmt_r(r_tr)} ({_quality_label(r_tr)})"
+            f"Tumor DNA/Tumor RNA sample relatedness = {_fmt_r(r_tr)} ({evaluate_relatedness(r_tr)})"
         )
 
     return lines
@@ -254,17 +249,18 @@ def concordance_report_lines(concordance_tsv: str, sample_names: dict) -> list[s
 def get_contamination(contamination_normal, contamination_tumor):
     """Checks VerifyBamID results for contamination of both tumor and normal samples."""
     contamination_str = ""
-    file_paths = [contamination_normal, contamination_tumor]
+    files = [("Normal DNA", contamination_normal), ("Tumor DNA", contamination_tumor)]
 
-    for file_path in file_paths:
+    for label, file_path in files:
         try:
             with open(file_path, 'r') as file:
                 reader = csv.DictReader(file, delimiter='\t')
                 for row in reader:
-                    contamination_rate = row['FREEMIX']
-                    evaluation = evaluate_contamination(float(contamination_rate))
-                    print(os.path.basename(file_path), 'Contamination:', contamination_rate, "(", evaluation, ")")
-                    contamination_str += os.path.basename(file_path) + " Contamination: " + str(contamination_rate) + " (" + evaluation + ")\n"
+                    rate = float(row['FREEMIX'])
+                    evaluation = evaluate_contamination(rate)
+                    contamination_pct = f"{rate * 100:.3f}%"
+                    print(label, 'contamination:', contamination_pct, "(", evaluation, ")")
+                    contamination_str += label + " contamination: " + contamination_pct + " (" + evaluation + ")\n"
         except FileNotFoundError:
             print(f"File {file_path} not found.")
     return contamination_str
@@ -292,18 +288,11 @@ def get_rna_alignment(rna_metrics):
         if pct_coding_bases and pct_utr_bases:
             rna_reads_mapped = float(pct_coding_bases) + float(pct_utr_bases)
             evaluation = evaluate_rna_alignment(rna_reads_mapped)
-            print("The proportion of RNA reads mapping to cDNA sequence is",
-                  rna_reads_mapped,
-                  "(coding (",
-                  pct_coding_bases,
-                  ") + UTR (",
-                  pct_utr_bases, ")", "(", evaluation, ")")
-            return ("The proportion of RNA reads mapping to cDNA sequence is " +
-                    str(rna_reads_mapped) +
-                    " (coding (" +
-                    pct_coding_bases +
-                    ") + UTR (" +
-                    pct_utr_bases + ")) (" + evaluation + ")\n")
+            rna_line = (f"The proportion of RNA reads mapping to cDNA sequence is {rna_reads_mapped * 100:.1f}% "
+                        f"(coding {float(pct_coding_bases) * 100:.1f}% + UTR {float(pct_utr_bases) * 100:.1f}%) "
+                        f"({evaluation})")
+            print(rna_line)
+            return rna_line + "\n"
     except FileNotFoundError:
         print(f"File {rna_metrics} not found.")
     return ""
@@ -321,14 +310,14 @@ def check_strand(strandness_check, yaml_file):
             except OSError:
                 f.seek(0)
             last_line = f.readline().decode().strip()
-        print("trimmed_read_1strandness_check.txt:", last_line)
-        strand_str += "trimmed_read_1strandness_check.txt: " + last_line + "\n"
+        print("RNA strandedness check:", last_line)
+        strand_str += "RNA strandedness check: " + last_line + "\n"
 
         with open(yaml_file, 'r') as file:
             for line in file:
                 if "strand" in line:
-                    print("YAML file:", line.strip())
-                    strand_str += "YAML file: " + line.strip() + "\n"
+                    print("Pipeline YAML strand setting:", line.strip())
+                    strand_str += "Pipeline YAML strand setting: " + line.strip() + "\n"
     except FileNotFoundError as e:
         print(e)
     return strand_str
@@ -339,11 +328,29 @@ def get_variant_count(final_variants):
     try:
         with open(final_variants, 'r') as fp:
             lines = len(fp.readlines())
-            print('Total Number of somatic variants called:', lines - 1)
-            return 'Total Number of somatic variants called: ' + str(lines - 1) + "\n"
+            print('Total number of somatic variants called:', lines - 1)
+            return 'Total number of somatic variants called: ' + str(lines - 1) + "\n"
     except FileNotFoundError:
         print(f"File {final_variants} not found.")
         return ""
+
+# ---- SOURCE FILE NOTES -----------------------------------------------------
+def format_source_notes(sources, base_dir=None):
+    """Builds a compact 'Sources' section listing the file behind each metric.
+
+    sources: list of (metric description, file_path) tuples.
+    Paths under base_dir are shown relative to it to keep the notes short.
+    """
+    lines = ["", "Sources:"]
+    for description, file_path in sources:
+        shown = file_path
+        if base_dir:
+            rel = os.path.relpath(os.path.abspath(file_path), os.path.abspath(base_dir))
+            if not rel.startswith(".."):
+                shown = rel
+        lines.append(f"  {description}: {shown}")
+    return "\n".join(lines) + "\n"
+
 
 def main():
     args = parse_arguments()
@@ -384,7 +391,8 @@ def main():
     print()
 
     # ---- Read pairs (prints internally)
-    qc_file.write(get_read_pairs(normal_dna, tumor_dna, tumor_rna))
+    fda_tables = [("Normal DNA", normal_dna), ("Tumor DNA", tumor_dna), ("Tumor RNA", tumor_rna)]
+    qc_file.write(get_read_pairs(fda_tables))
 
     # ---- Concordance (stdout + file, in order)
     if concordance_mode != "missing" and os.path.isfile(concordance):
@@ -398,12 +406,31 @@ def main():
     qc_file.write(get_rna_alignment(rna_metrics))
     qc_file.write(check_strand(strandness_check,  yaml_file))
     qc_file.write(get_variant_count(final_variants))
-    qc_file.write("REMEMBER to visually inspect end bias plot (usually found in qc/tumor_rna/rna_metrics.pdf)")
+
+    reminder = "Remember to visually inspect end bias plot (usually found in qc/tumor_rna/rna_metrics.pdf)"
+    qc_file.write(reminder + "\n")
+
+    # ---- Source file notes
+    sources = [
+        ("Normal DNA reads/duplication", normal_dna),
+        ("Tumor DNA reads/duplication", tumor_dna),
+        ("Tumor RNA reads", tumor_rna),
+        ("Sample relatedness", concordance),
+        ("Normal DNA contamination", contamination_normal),
+        ("Tumor DNA contamination", contamination_tumor),
+        ("RNA alignment to cDNA", rna_metrics),
+        ("RNA strandedness check", strandness_check),
+        ("Pipeline YAML", yaml_file),
+        ("Somatic variants", final_variants),
+    ]
+    base_dir = os.path.join(WB, final_result) if WB else None
+    notes = format_source_notes(sources, base_dir)
+    qc_file.write(notes)
     qc_file.close()
 
     print()
-    print("REMEMBER to visually inspect end bias plot (usually found in qc/tumor_rna/rna_metrics.pdf)")
-
+    print(reminder)
+    print(notes, end="")
 
 
 if __name__ == "__main__":
